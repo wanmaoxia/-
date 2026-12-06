@@ -16,6 +16,7 @@
 """
 
 import math
+import time
 
 import rospy
 from geometry_msgs.msg import Point
@@ -92,9 +93,13 @@ class VisionMission(object):
         self.decode_alt = DECODE_ALT
         self.decode_tries = 0
         self.scan_arrive_time = None
+        self.t_enter = time.time()          # 进入当前状态的墙钟时刻
+        self.last_land_try = 0.0            # 上次请求 AUTO.LAND 的墙钟时刻
 
         self.pub_sp = rospy.Publisher("/mavros/setpoint_raw/local", PositionTarget, queue_size=100)
         self.set_mode = rospy.ServiceProxy("/mavros/set_mode", SetMode)
+        self._land_srv = None
+        self._land_warned = False
         # 【本工程接入新增】告诉穿环节点"视觉已接管"：穿环节点收到后停止发设定点并退出，
         # 否则两个节点会同时往 /mavros/setpoint_raw/local 发指令。latch 保证不掉消息。
         self.pub_takeover = rospy.Publisher("/mission/vision_takeover", Bool,
@@ -102,7 +107,13 @@ class VisionMission(object):
 
         rospy.Subscriber("/mavros/local_position/odom", Odometry, self.odom_cb, queue_size=10)
         rospy.Subscriber("/mavros/state", State, self.state_cb, queue_size=10)
+        # 交接信号：两个名字都订，不依赖 launch 里的 remap
+        #   /mission/handover    —— 本工程里是「穿环 → 避障」的让位信号，
+        #                           vision_mission.launch 会 remap 成 /mission/ring_done
+        #   /mission/ring_done   —— 穿环节点发的「我穿完了」
+        # 实测踩过坑：remap 没生效时只订 /mission/handover，永远收不到交接，卡在 state=0。
         rospy.Subscriber("/mission/handover", Bool, self.handover_cb, queue_size=1)
+        rospy.Subscriber("/mission/ring_done", Bool, self.handover_cb, queue_size=1)
         rospy.Subscriber("/rosout", Log, self.rosout_cb, queue_size=50)
         rospy.Subscriber("/vision/qr_result", String, self.qr_cb, queue_size=1)
         rospy.Subscriber("/vision/pad_seen", String, self.pad_cb, queue_size=1)
@@ -186,9 +197,13 @@ class VisionMission(object):
         rospy.loginfo(">>> 状态 %d %s", state, note)
         self.state = state
         self.state_since = rospy.Time.now()
+        self.t_enter = time.time()
 
     def in_state(self):
-        return (rospy.Time.now() - self.state_since).to_sec()
+        # 【修复】原本用 rospy.Time（仿真时间）。实测日志里有
+        # "TM : Time jump detected"，仿真时间会跳，超时判断会失效（甚至为负）。
+        # 改用墙钟，保证超时一定可靠。
+        return time.time() - self.t_enter
 
     @staticmethod
     def fresh(t, timeout):
@@ -232,11 +247,24 @@ class VisionMission(object):
         self.pub_sp.publish(sp)
 
     def land_request(self):
+        self.last_land_try = time.time()
         try:
-            self.set_mode(SetModeRequest(custom_mode="AUTO.LAND"))
-            rospy.loginfo("AUTO.LAND 已下发")
+            r = self.set_mode(SetModeRequest(custom_mode="AUTO.LAND"))
+            rospy.loginfo("AUTO.LAND 已下发（mode_sent=%s）", getattr(r, "mode_sent", "?"))
         except Exception as e:      # noqa: BLE001
             rospy.logwarn("AUTO.LAND 失败：%s", e)
+
+    def cmd_land(self):
+        """AUTO.LAND 切不过去时的兜底：直接调 mavros 的降落服务"""
+        try:
+            if self._land_srv is None:
+                from mavros_msgs.srv import CommandTOL
+                rospy.wait_for_service("/mavros/cmd/land", timeout=3.0)
+                self._land_srv = rospy.ServiceProxy("/mavros/cmd/land", CommandTOL)
+            r = self._land_srv()
+            rospy.loginfo_throttle(3.0, "/mavros/cmd/land 返回 success=%s", getattr(r, "success", "?"))
+        except Exception as e:      # noqa: BLE001
+            rospy.logwarn_throttle(3.0, "/mavros/cmd/land 不可用：%s", e)
 
     # ---------------- 主循环 ----------------
     def spin(self):
@@ -353,22 +381,45 @@ class VisionMission(object):
 
         if s == self.S6_LAND:
             px, py = PAD_POINTS[self.pad_index]
-            z = self.pos[2] if self.pos else self.alt(CRUISE_ALT)
-            z_next = max(self.alt(LAND_FLOOR), z - 0.15 / LOOP_HZ)
-            self.publish_pos(px, py, z_next)
-            if z_next <= self.alt(LAND_FLOOR) + 0.01:
-                rospy.loginfo("已降到 %.2f m，切 AUTO.LAND", z_next)
+
+            # 【修复】用「相对高度」而不是 odom 绝对值。odom 的 z 零点每次启动都不同，
+            # 而且会漂（实测进 S6 后 z 从 1.00 缓慢升到 1.35）。
+            rel_alt = (self.pos[2] - self.z_offset) if (self.pos and self.z_offset is not None) \
+                else CRUISE_ALT
+
+            # 命令高度：每拍降 0.15 m/s，但不低于 0.22 m
+            self.publish_pos(px, py, self.alt(max(rel_alt - 0.15 / LOOP_HZ, 0.22)))
+
+            # 【修复】双条件：相对高度够低 **或** 已经磨了 8 秒，都必须落地
+            if rel_alt <= 0.35:
+                rospy.loginfo("已降到相对高度 %.2f m，切 AUTO.LAND", rel_alt)
                 self.land_request()
                 self.enter(self.S7_DONE, "（完成）")
-            elif self.in_state() > 30.0:
-                rospy.logwarn("降落超时，强制 AUTO.LAND")
+            elif self.in_state() > 8.0:
+                rospy.logwarn("降落已用 %.1f s（相对高度 %.2f m），强制 AUTO.LAND",
+                              self.in_state(), rel_alt)
                 self.land_request()
-                self.enter(self.S7_DONE, "（超时）")
+                self.enter(self.S7_DONE, "（超时强制）")
             return
 
         if s == self.S7_DONE:
-            px, py = PAD_POINTS[min(self.pad_index, len(PAD_POINTS) - 1)]
-            self.publish_pos(px, py, self.alt(0.05))
+            # 【修复】落地阶段**不再发任何 setpoint**：OFFBOARD 里持续发位置点会一直
+            # 按着飞机，AUTO.LAND 可能被顶回来。这里只检查模式、必要时重发。
+            if self.mode == "AUTO.LAND":
+                rospy.loginfo_throttle(3.0, "AUTO.LAND 生效中，armed=%s", self.armed)
+                return
+
+            now = time.time()
+            if now - self.t_enter > 6.0:
+                if not getattr(self, "_land_warned", False):
+                    rospy.logerr("AUTO.LAND 6 秒未生效（mode=%s），改用 /mavros/cmd/land", self.mode)
+                    self._land_warned = True
+                self.cmd_land()
+                return
+
+            if now - self.last_land_try > 2.0:
+                rospy.logwarn("AUTO.LAND 未生效（当前 mode=%s），重发", self.mode)
+                self.land_request()
             return
 
         if s == self.S_ABORT:
