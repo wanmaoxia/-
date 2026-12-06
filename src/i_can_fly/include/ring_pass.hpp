@@ -49,6 +49,7 @@ namespace ring_task {
 struct Options {
   float takeoff_z    = 0.0f;   // 起飞点高度（odom z），用于算"离地高度"
   float altitude_rel = 1.20f;  // 环心离地高度 [m]
+  float search_y     = -0.50f; // 环区中心（odom y），搜索前先横移到这里
   float standoff     = 1.20f;  // 对准时与环平面保持的距离 [m]
   float pass_extra   = 1.50f;  // 穿过后再多飞 [m]
   float v_search     = 0.10f;  // 找环时前移速度
@@ -115,6 +116,21 @@ inline bool run(const pcl::PointCloud<pcl::PointXYZ>& cloud,
   }
   detail::log(opt.verbose, "RING_HEIGHT_READY z=%.2f", pose.pose.position.z);
 
+  // ---------------- (0b) 横向对准：先到环区中心 ----------------
+  // 环的 y 只在 odom [-1.3, 0.3] 之间；内墙在 +1.0 / -2.1。
+  // 先把飞机挪到环区中心，后面用更窄的横向窗口就能把墙排除掉。
+  for (int i = 0; i < 80 && ros::ok(); ++i) {
+    ros::spinOnce();
+    const float ey = opt.search_y - pose.pose.position.y;
+    if (std::fabs(ey) < 0.15f) break;
+    float vy = 0.6f * ey;
+    if (vy >  0.20f) vy =  0.20f;
+    if (vy < -0.20f) vy = -0.20f;
+    detail::publishVelocityZ(setpoint_pub, 0.0f, vy, z_ring);
+    rate.sleep();
+  }
+  detail::log(opt.verbose, "RING_LATERAL_READY y=%.2f", pose.pose.position.y);
+
   // ---------------- (1) 找环 ----------------
   ring_detect::Result ring;
   bool found = false;
@@ -124,7 +140,7 @@ inline bool run(const pcl::PointCloud<pcl::PointXYZ>& cloud,
     const float cy = pose.pose.position.y;
 
     ring = ring_detect::detect(cloud, cx, cy, z_ring, static_cast<float>(yaw),
-                               0.5f, 8.0f, 2.0f, 1.0f, 0.35f, 12);
+                               0.5f, 8.0f, 1.3f, 1.0f, 0.35f, 12);
     if (detail::sizeOk(ring)) {
       found = true;
       detail::log(opt.verbose, "RING_FOUND x=%.2f y=%.2f z=%.2f", ring.x, ring.y, ring.z);
@@ -150,7 +166,7 @@ inline bool run(const pcl::PointCloud<pcl::PointXYZ>& cloud,
     if (i % 5 == 0) {
       ring_detect::Result r2 = ring_detect::detect(cloud, cx, cy, z_ring,
                                                    static_cast<float>(yaw),
-                                                   0.2f, 8.0f, 2.0f, 1.0f, 0.35f, 12);
+                                                   0.2f, 8.0f, 1.3f, 1.0f, 0.35f, 12);
       if (detail::sizeOk(r2)) ring = r2;
     }
 
