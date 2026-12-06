@@ -1,0 +1,6 @@
+<launch>
+  <arg name="image_topic" default="/usb_cam/image_raw" />
+  <node pkg="i_can_fly" type="vision_node.py" name="vision_node" output="screen">
+    <remap from="/usb_cam/image_raw" to="$(arg image_topic)" />
+  </node>
+</launch>

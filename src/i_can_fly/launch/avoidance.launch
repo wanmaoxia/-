@@ -1,0 +1,7 @@
+<launch>
+  <rosparam command="load" file="$(find i_can_fly)/config/avoidance.yaml" />
+  <!-- 不加这行的话节点会等终端输入 1，被 roslaunch/脚本拉起时 cin 立刻 EOF 直接退出 -->
+  <node pkg="i_can_fly" type="avoidance_node" name="avoidance_node" output="screen">
+    <param name="confirm_start" value="false" />
+  </node>
+</launch>

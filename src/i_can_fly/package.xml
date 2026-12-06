@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>i_can_fly</name>
+  <version>0.0.1</version>
+  <description>第五关点云转换和处理节点</description>
+  <maintainer email="airhust@example.com">AirHust</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+  <depend>roscpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>livox_ros_driver2</depend>
+  <depend>pcl_conversions</depend>
+  <exec_depend>airhust_complete_mission</exec_depend>
+  <depend>nav_msgs</depend>
+  <depend>tf</depend>
+  <depend>geometry_msgs</depend>
+  <depend>mavros_msgs</depend>
+  <depend>actionlib</depend>
+  <depend>move_base_msgs</depend>
+  <depend>image_transport</depend>
+  <depend>visualization_msgs</depend>
+  <exec_depend>rospy</exec_depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>rosgraph_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-rospkg</exec_depend>
+</package>

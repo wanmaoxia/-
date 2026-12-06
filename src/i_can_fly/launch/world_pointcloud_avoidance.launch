@@ -1,0 +1,45 @@
+<launch>
+  <!-- 默认跑完整流程：避障 + 穿环；只看点云时传 run_avoidance:=false -->
+  <arg name="run_avoidance" default="true" />
+  <arg name="run_vision" default="true" />
+  <arg name="vision_image_topic" default="/usb_cam/image_raw" />
+  <arg name="lidar_z" default="0.0" />
+
+  <include file="$(find airhust_complete_mission)/launch/mission.launch" />
+
+  <node pkg="i_can_fly" type="livox_to_pointcloud2"
+        name="livox_to_pointcloud2" output="screen" />
+
+  <node pkg="i_can_fly" type="world_frame_node"
+        name="world_frame_node" output="screen">
+    <param name="use_odometry" value="true" />
+    <param name="lidar_z" value="$(arg lidar_z)" type="double" />
+  </node>
+
+  <node pkg="i_can_fly" type="pointcloud_node"
+        name="pointcloud_node" output="screen">
+    <remap from="/cloud_registered" to="/livox/points_world" />
+  </node>
+
+  <include if="$(arg run_vision)" file="$(find i_can_fly)/launch/vision.launch">
+    <arg name="image_topic" value="$(arg vision_image_topic)" />
+  </include>
+
+  <!-- 视觉段飞行节点：等穿环的 /mission/ring_done，然后飞二维码→扫图→对准→降落 -->
+  <include if="$(arg run_vision)" file="$(find i_can_fly)/launch/vision_mission.launch" />
+
+  <group if="$(arg run_avoidance)">
+    <rosparam command="load" file="$(find i_can_fly)/config/avoidance.yaml" />
+    <node pkg="i_can_fly" type="avoidance_node" name="avoidance_node" output="screen">
+      <param name="confirm_start" value="false" />
+      <!-- 点云话题用节点默认的 /pipeline_denoised（pcl_node 的去噪输出），不需要 remap -->
+    </node>
+
+    <!-- 穿环节点：等避障发 /mission/avoidance_done，接手后穿环，最后悬停等视觉 -->
+    <node pkg="i_can_fly" type="ring_node" name="ring_node" output="screen">
+      <param name="cloud_topic" value="/livox/points_world" />
+      <param name="wait_for_avoidance" value="true" />
+      <param name="handover_delay" value="0.4" />
+    </node>
+  </group>
+</launch>

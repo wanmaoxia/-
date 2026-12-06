@@ -1,0 +1,21 @@
+<launch>
+  <!-- 视觉段任务节点：从交接点（穿环后）一直做到降落 -->
+  <!-- 坐标是"相对出生点"的：标准 H 点起飞时用默认值；
+       在别处起飞测试时传相对坐标，例如 qr_x:=0.5 pad_x:=2.5 -->
+  <arg name="qr_x"  default="13.0" />
+  <arg name="qr_y"  default="0.0" />
+  <arg name="pad_x" default="15.0" />
+
+  <node pkg="i_can_fly" type="vision_mission_node.py"
+        name="vision_mission" output="screen">
+    <param name="qr_x"  value="$(arg qr_x)" />
+    <param name="qr_y"  value="$(arg qr_y)" />
+    <param name="pad_x" value="$(arg pad_x)" />
+
+    <!-- 交接信号 remap：
+         视觉节点原本订阅 /mission/handover，但这个名字在本工程里已经被
+         「穿环节点 → 避障节点」的让位信号占用。这里改用穿环节点发出的
+         /mission/ring_done，两套交接互不干扰。 -->
+    <remap from="/mission/handover" to="/mission/ring_done" />
+  </node>
+</launch>
