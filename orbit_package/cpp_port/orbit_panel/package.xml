@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>orbit_panel</name>
+  <version>1.0.0</version>
+  <description>C++ port of the Python orbit_real_panel and detect modules.</description>
+  <maintainer email="airhust@localhost">airhust</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+
+  <depend>roscpp</depend>
+  <depend>mavros_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>message_filters</depend>
+  <build_depend>eigen</build_depend>
+</package>
